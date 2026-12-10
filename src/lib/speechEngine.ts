@@ -1,7 +1,13 @@
 /**
- * Humanized Speech Synthesis (TTS), Simultaneous "Professor" Wake-Word Engine (STT),
- * and Screen Wake Lock controller for Desktop, Android Chrome, and iOS Safari.
+ * Dual-Engine Speech Controller:
+ *  1) Gemini 2.5 Flash TTS (Ultra-human neural voices: Orus, Charon, Puck, Fenrir, Kore, Aoede, Zephyr, Leda)
+ *     with automatic next-chunk prefetching, WAV caching, and instant "Professor" barge-in.
+ *  2) Humanized Browser SpeechSynthesis automatic fallback.
+ * Plus Simultaneous "Professor" Wake-Word Engine & Screen Wake Lock API.
  */
+
+import type { VoiceEngineMode } from "@/types/qap";
+import { DEFAULT_GEMINI_VOICE } from "@/lib/geminiVoices";
 
 interface SpeechRecognitionEventLike {
   resultIndex: number;
@@ -45,6 +51,19 @@ export interface WakeWordSessionCallbacks {
   isAwaitingResume?: () => boolean;
 }
 
+export interface SpeakOptions {
+  rate?: number;
+  voiceUri?: string;
+  voiceEngine?: VoiceEngineMode;
+  geminiVoiceName?: string;
+  apiKey?: string;
+  startChunk?: number;
+  onChunkChange?: (index: number, total: number) => void;
+  onFallbackToBrowser?: (reason: string) => void;
+  onEnd?: () => void;
+  onError?: (err: string) => void;
+}
+
 function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   if (typeof window === "undefined") return null;
   const w = window as unknown as {
@@ -58,10 +77,6 @@ export function isSpeechRecognitionSupported(): boolean {
   return Boolean(getSpeechRecognitionCtor());
 }
 
-/**
- * Scores Brazilian Portuguese voices so the most fluid, neural/humanized
- * voice available on the user's device is automatically selected first.
- */
 function scorePortugueseVoice(v: SpeechSynthesisVoice): number {
   const name = v.name.toLowerCase();
   const lang = v.lang.toLowerCase();
@@ -70,20 +85,17 @@ function scorePortugueseVoice(v: SpeechSynthesisVoice): number {
   if (lang === "pt-br" || lang === "pt_br") score += 50;
   else if (lang.startsWith("pt")) score += 20;
 
-  // Neural / Online / Natural voices (Edge, Chrome, iOS/macOS Enhanced)
   if (name.includes("natural")) score += 45;
   if (name.includes("neural")) score += 45;
   if (name.includes("online")) score += 30;
   if (name.includes("enhanced") || name.includes("premium")) score += 35;
   if (name.includes("google") && lang.startsWith("pt")) score += 38;
 
-  // Top fluent PT-BR voices
   if (name.includes("francisca")) score += 28;
   if (name.includes("antonio") || name.includes("antônio")) score += 26;
   if (name.includes("thalita")) score += 25;
   if (name.includes("luciana") || name.includes("felipe")) score += 22;
 
-  // Prefer natural non-legacy desktop voices over older robotic SAPI
   if (name.includes("maria") && !name.includes("online")) score -= 8;
   if (name.includes("daniel") && !name.includes("online")) score -= 8;
 
@@ -108,17 +120,11 @@ export function pickBestPortugueseVoice(preferredUri?: string): SpeechSynthesisV
   return voices[0];
 }
 
-/**
- * Converts study notes & legal abbreviations into natural, fluid spoken Portuguese
- * and strips characters that sound robotic when read aloud.
- */
 export function humanizeTextForSpeech(text: string): string {
   return (
     text
-      // Strip markdown & bracketed tags
       .replace(/\[([^\]]+)\]/g, "$1")
       .replace(/[*#_`~•▸]/g, " ")
-      // Legal & Brazilian study abbreviations -> natural spoken words
       .replace(/\bArts?\.\s*/gi, "Artigo ")
       .replace(/§§\s*/g, "parágrafos ")
       .replace(/§\s*(\d+)[º°]?/g, "parágrafo $1 ")
@@ -131,13 +137,11 @@ export function humanizeTextForSpeech(text: string): string {
       .replace(/\bmín\./gi, "mínimo")
       .replace(/\bPE\b/g, "Pernambuco")
       .replace(/\bDF\b/g, "Distrito Federal")
-      // Logical arrows & pipes -> smooth verbal transitions
       .replace(/\s*(?:->|=>|→)\s*/g, ", ou seja, ")
       .replace(/\s*\|\s*/g, ". ")
       .replace(/\s*\/\s*/g, " ou ")
-      // Anti-echo safeguard: avoid having the speaker say the wake word "professor"
+      // Anti-echo safeguard so speaker output doesn't self-trigger "Professor"
       .replace(/\bprofessora?\b/gi, "instrutor")
-      // Clean whitespace & duplicate punctuation
       .replace(/\.{2,}/g, ".")
       .replace(/\s+([.,!?;:])/g, "$1")
       .replace(/\s+/g, " ")
@@ -145,11 +149,7 @@ export function humanizeTextForSpeech(text: string): string {
   );
 }
 
-/**
- * Splits text on complete natural sentence boundaries so intonation rises and falls
- * like a real person speaking, avoiding abrupt mid-phrase cuts.
- */
-function splitNaturalSentences(text: string): string[] {
+function splitNaturalChunks(text: string, maxChunkChars: number): string[] {
   const cleaned = humanizeTextForSpeech(text);
   if (!cleaned) return [];
 
@@ -161,18 +161,17 @@ function splitNaturalSentences(text: string): string[] {
     const s = sentence.trim();
     if (!s) continue;
 
-    if ((current + " " + s).trim().length <= 265) {
+    if ((current + " " + s).trim().length <= maxChunkChars) {
       current = (current + " " + s).trim();
     } else {
       if (current) chunks.push(current);
-      if (s.length <= 280) {
+      if (s.length <= maxChunkChars + 20) {
         current = s;
       } else {
-        // Split very long sentence gently at commas or semicolons
         const clauses = s.split(/(?<=[,;:])\s+/);
         let buf = "";
         for (const clause of clauses) {
-          if ((buf + " " + clause).trim().length <= 250) {
+          if ((buf + " " + clause).trim().length <= maxChunkChars) {
             buf = (buf + " " + clause).trim();
           } else {
             if (buf) chunks.push(buf);
@@ -198,8 +197,18 @@ class TacticalSpeechController {
   private currentChunkIndex = 0;
   private activeRate = 1.0;
   private activeVoiceUri = "";
+  private activeEngine: VoiceEngineMode = "gemini";
+  private activeGeminiVoice = DEFAULT_GEMINI_VOICE;
+  private activeApiKey = "";
+
   private pauseTimer: number | null = null;
+  private activeAudio: HTMLAudioElement | null = null;
+  private activeAbort: AbortController | null = null;
+  private audioCache = new Map<string, string>();
+  private inFlightCache = new Map<string, Promise<string | null>>();
+
   private onChunkChangeCb?: (index: number, total: number) => void;
+  private onFallbackCb?: (reason: string) => void;
   private onFinishCb?: () => void;
   private onErrorCb?: (err: string) => void;
 
@@ -245,6 +254,28 @@ class TacticalSpeechController {
     }
   }
 
+  private stopActiveAudioElement() {
+    if (this.activeAbort) {
+      try {
+        this.activeAbort.abort();
+      } catch {
+        // ignore
+      }
+      this.activeAbort = null;
+    }
+    if (this.activeAudio) {
+      try {
+        this.activeAudio.onended = null;
+        this.activeAudio.onerror = null;
+        this.activeAudio.pause();
+        this.activeAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeAudio = null;
+    }
+  }
+
   public cancelSpeech() {
     this.activeSessionId += 1;
     this.queue = [];
@@ -254,6 +285,7 @@ class TacticalSpeechController {
       window.clearTimeout(this.pauseTimer);
       this.pauseTimer = null;
     }
+    this.stopActiveAudioElement();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -264,54 +296,69 @@ class TacticalSpeechController {
   }
 
   public pauseSpeech() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (typeof window === "undefined") return;
     this.isPausedFlag = true;
     if (this.pauseTimer !== null) {
       window.clearTimeout(this.pauseTimer);
       this.pauseTimer = null;
     }
-    try {
-      window.speechSynthesis.pause();
-    } catch {
-      window.speechSynthesis.cancel();
+    if (this.activeAudio && !this.activeAudio.paused) {
+      try {
+        this.activeAudio.pause();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.pause();
+      } catch {
+        window.speechSynthesis.cancel();
+      }
     }
   }
 
   public resumeSpeech() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    if (!this.isPausedFlag) return;
+    if (typeof window === "undefined" || !this.isPausedFlag) return;
     this.isPausedFlag = false;
-    try {
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      } else if (this.queue.length > 0 && this.currentChunkIndex < this.queue.length) {
-        this.speakNextChunk(this.activeSessionId);
+
+    if (this.activeAudio) {
+      this.activeAudio.play().catch(() => {
+        if (this.queue.length > 0 && this.currentChunkIndex < this.queue.length) {
+          this.playCurrentChunk(this.activeSessionId);
+        }
+      });
+      return;
+    }
+
+    if ("speechSynthesis" in window) {
+      try {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+          return;
+        }
+      } catch {
+        // fall through
       }
-    } catch {
-      if (this.queue.length > 0 && this.currentChunkIndex < this.queue.length) {
-        this.speakNextChunk(this.activeSessionId);
-      }
+    }
+
+    if (this.queue.length > 0 && this.currentChunkIndex < this.queue.length) {
+      this.playCurrentChunk(this.activeSessionId);
     }
   }
 
-  public speak(
-    text: string,
-    options?: {
-      rate?: number;
-      voiceUri?: string;
-      startChunk?: number;
-      onChunkChange?: (index: number, total: number) => void;
-      onEnd?: () => void;
-      onError?: (err: string) => void;
-    }
-  ) {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+  public speak(text: string, options?: SpeakOptions) {
+    if (typeof window === "undefined") {
       options?.onEnd?.();
       return;
     }
 
     this.cancelSpeech();
-    const chunks = splitNaturalSentences(text);
+
+    const engine: VoiceEngineMode = options?.voiceEngine ?? "gemini";
+    const chunkLimit = engine === "gemini" ? 460 : 260;
+    const chunks = splitNaturalChunks(text, chunkLimit);
     if (chunks.length === 0) {
       options?.onEnd?.();
       return;
@@ -323,12 +370,16 @@ class TacticalSpeechController {
     this.currentChunkIndex = Math.min(options?.startChunk ?? 0, chunks.length - 1);
     this.activeRate = options?.rate ?? 1.0;
     this.activeVoiceUri = options?.voiceUri ?? "";
+    this.activeEngine = engine;
+    this.activeGeminiVoice = options?.geminiVoiceName || DEFAULT_GEMINI_VOICE;
+    this.activeApiKey = options?.apiKey || "";
     this.onChunkChangeCb = options?.onChunkChange;
+    this.onFallbackCb = options?.onFallbackToBrowser;
     this.onFinishCb = options?.onEnd;
     this.onErrorCb = options?.onError;
     this.isPausedFlag = false;
 
-    this.speakNextChunk(sessionId);
+    this.playCurrentChunk(sessionId);
   }
 
   public getProgress(): { currentChunk: number; totalChunks: number } {
@@ -338,7 +389,147 @@ class TacticalSpeechController {
     };
   }
 
-  private speakNextChunk(sessionId: number) {
+  private async fetchGeminiAudioUrl(
+    chunkText: string,
+    voiceName: string,
+    apiKey: string,
+    signal?: AbortSignal
+  ): Promise<string | null> {
+    const cacheKey = `${voiceName}::${chunkText}`;
+    const cached = this.audioCache.get(cacheKey);
+    if (cached) return cached;
+
+    const existingFlight = this.inFlightCache.get(cacheKey);
+    if (existingFlight) return existingFlight;
+
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey.trim()) {
+      headers["x-gemini-api-key"] = apiKey.trim();
+    }
+
+    const promise = (async () => {
+      try {
+        const res = await fetch("/api/gemini/tts", {
+          method: "POST",
+          headers,
+          signal,
+          body: JSON.stringify({
+            text: chunkText,
+            voiceName,
+          }),
+        });
+
+        if (!res.ok) {
+          return null;
+        }
+
+        const blob = await res.blob();
+        if (!blob || blob.size < 100) return null;
+
+        const url = URL.createObjectURL(blob);
+        // Bound cache to 28 chunks to keep memory light on mobile
+        if (this.audioCache.size >= 28) {
+          const oldestKey = this.audioCache.keys().next().value;
+          if (oldestKey) {
+            const oldestUrl = this.audioCache.get(oldestKey);
+            if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+            this.audioCache.delete(oldestKey);
+          }
+        }
+        this.audioCache.set(cacheKey, url);
+        return url;
+      } catch {
+        return null;
+      } finally {
+        this.inFlightCache.delete(cacheKey);
+      }
+    })();
+
+    this.inFlightCache.set(cacheKey, promise);
+    return promise;
+  }
+
+  private playCurrentChunk(sessionId: number) {
+    if (sessionId !== this.activeSessionId || this.isPausedFlag) return;
+    if (this.currentChunkIndex >= this.queue.length) {
+      this.onFinishCb?.();
+      return;
+    }
+
+    if (this.activeEngine === "gemini") {
+      this.playGeminiChunk(sessionId);
+    } else {
+      this.playBrowserChunk(sessionId);
+    }
+  }
+
+  private async playGeminiChunk(sessionId: number) {
+    const chunkText = this.queue[this.currentChunkIndex];
+    this.onChunkChangeCb?.(this.currentChunkIndex, this.queue.length);
+
+    const abort = new AbortController();
+    this.activeAbort = abort;
+
+    const audioUrl = await this.fetchGeminiAudioUrl(
+      chunkText,
+      this.activeGeminiVoice,
+      this.activeApiKey,
+      abort.signal
+    );
+
+    if (sessionId !== this.activeSessionId || this.isPausedFlag) return;
+
+    if (!audioUrl) {
+      // Smooth automatic fallback to humanized browser TTS
+      this.activeEngine = "browser";
+      this.onFallbackCb?.(
+        "Usando voz natural do navegador (configure sua chave Gemini nas Configurações para ativar as vozes de estúdio do Gemini)."
+      );
+      this.playBrowserChunk(sessionId);
+      return;
+    }
+
+    // Prefetch next chunk silently in background while this chunk plays!
+    const nextChunk = this.queue[this.currentChunkIndex + 1];
+    if (nextChunk) {
+      this.fetchGeminiAudioUrl(nextChunk, this.activeGeminiVoice, this.activeApiKey).catch(() => {});
+    }
+
+    const audio = new Audio(audioUrl);
+    audio.playbackRate = Math.min(1.5, Math.max(0.75, this.activeRate));
+    this.activeAudio = audio;
+
+    audio.onended = () => {
+      if (sessionId !== this.activeSessionId || this.isPausedFlag) return;
+      this.activeAudio = null;
+      this.currentChunkIndex += 1;
+      this.pauseTimer = window.setTimeout(() => {
+        this.pauseTimer = null;
+        this.playCurrentChunk(sessionId);
+      }, 90);
+    };
+
+    audio.onerror = () => {
+      if (sessionId !== this.activeSessionId) return;
+      this.activeAudio = null;
+      this.activeEngine = "browser";
+      this.playBrowserChunk(sessionId);
+    };
+
+    try {
+      await audio.play();
+    } catch {
+      if (sessionId !== this.activeSessionId) return;
+      this.activeAudio = null;
+      this.onErrorCb?.("Toque na tela para liberar a reprodução de áudio no navegador.");
+    }
+  }
+
+  private playBrowserChunk(sessionId: number) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      this.onFinishCb?.();
+      return;
+    }
     if (sessionId !== this.activeSessionId || this.isPausedFlag) return;
     if (this.currentChunkIndex >= this.queue.length) {
       this.onFinishCb?.();
@@ -348,7 +539,7 @@ class TacticalSpeechController {
     const utterance = new SpeechSynthesisUtterance(this.queue[this.currentChunkIndex]);
     utterance.lang = "pt-BR";
     utterance.rate = this.activeRate;
-    utterance.pitch = 1.0; // Natural human pitch
+    utterance.pitch = 1.0;
     utterance.volume = 1.0;
 
     const chosen = pickBestPortugueseVoice(this.activeVoiceUri);
@@ -361,10 +552,9 @@ class TacticalSpeechController {
     utterance.onend = () => {
       if (sessionId !== this.activeSessionId || this.isPausedFlag) return;
       this.currentChunkIndex += 1;
-      // Subtle 115ms natural breath pause between sentences
       this.pauseTimer = window.setTimeout(() => {
         this.pauseTimer = null;
-        this.speakNextChunk(sessionId);
+        this.playCurrentChunk(sessionId);
       }, 115);
     };
 
@@ -382,9 +572,8 @@ class TacticalSpeechController {
   }
 
   /**
-   * Starts continuous hands-free listening for the wake word "Professor".
-   * The exact moment the user says "Professor", the teacher stops speaking immediately
-   * and captures the question spoken right after it.
+   * Simultaneous continuous listening for wake word "Professor".
+   * Cuts off Gemini audio OR browser TTS in <5ms the moment "Professor" is heard.
    */
   public startWakeWordSession(callbacks: WakeWordSessionCallbacks): boolean {
     const Ctor = getSpeechRecognitionCtor();
@@ -426,7 +615,6 @@ class TacticalSpeechController {
     this.clearWakeTimers();
 
     if (question.length >= 2) {
-      // Restart recognizer cleanly after delivering so old buffer doesn't re-trigger
       try {
         this.wakeRec?.abort();
       } catch {
@@ -434,7 +622,6 @@ class TacticalSpeechController {
       }
       this.wakeCallbacks?.onQuestionCaptured(question);
     } else {
-      // User only said "Professor" and didn't ask anything within timeout
       this.wakeCallbacks?.onInterimQuestion?.("");
     }
   }
@@ -468,7 +655,6 @@ class TacticalSpeechController {
     rec.onresult = (event) => {
       if (!this.wakeActive) return;
 
-      // Build current phrase from recent results
       let combinedRecent = "";
       for (let i = Math.max(0, event.resultIndex); i < event.results.length; i++) {
         const part = event.results[i][0]?.transcript || "";
@@ -477,7 +663,6 @@ class TacticalSpeechController {
       const trimmedRecent = combinedRecent.trim();
       if (!trimmedRecent) return;
 
-      // If waiting to resume after answering a doubt, check for hands-free resume command
       if (
         !this.wakeCapturing &&
         this.wakeCallbacks?.isAwaitingResume?.() &&
@@ -492,7 +677,6 @@ class TacticalSpeechController {
         return;
       }
 
-      // 1) Detect wake word "Professor" immediately (even on interim speech!)
       if (!this.wakeCapturing) {
         const match = trimmedRecent.match(WAKE_WORD_REGEX);
         if (match && match.index !== undefined) {
@@ -501,18 +685,16 @@ class TacticalSpeechController {
           const afterWake = trimmedRecent.slice(match.index + match[0].length).trim();
           this.wakeCapturedText = afterWake;
 
-          // IMMEDIATELY stop professor speech and notify UI
+          // IMMEDIATELY stop Gemini audio or Browser TTS
           this.cancelSpeech();
           this.wakeCallbacks?.onWakeWordDetected();
           this.wakeCallbacks?.onInterimQuestion?.(afterWake);
 
-          // If user already started asking right after "Professor", shorter wait; else give time to speak
           this.scheduleWakeSilenceFinalize(afterWake.length >= 4 ? 1750 : 6000);
         }
         return;
       }
 
-      // 2) Already capturing question after "Professor"
       let fullFromWake = "";
       for (let i = Math.max(0, wakeResultOffset); i < event.results.length; i++) {
         const part = event.results[i][0]?.transcript || "";
@@ -527,7 +709,6 @@ class TacticalSpeechController {
       this.wakeCapturedText = cleanQuestion;
       this.wakeCallbacks?.onInterimQuestion?.(cleanQuestion);
 
-      // Reset silence debounce whenever new words arrive
       const lastRes = event.results[event.results.length - 1];
       const waitMs = cleanQuestion.length >= 4 ? (lastRes?.isFinal ? 1350 : 1850) : 5000;
       this.scheduleWakeSilenceFinalize(waitMs);
@@ -590,9 +771,6 @@ class TacticalSpeechController {
     return this.wakeActive;
   }
 
-  /**
-   * Standard one-shot Push-To-Talk (PTT) microphone capture
-   */
   public startListening(callbacks: {
     onStart?: () => void;
     onInterim?: (text: string) => void;

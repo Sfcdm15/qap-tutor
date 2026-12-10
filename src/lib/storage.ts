@@ -29,6 +29,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   apiKey: "",
   sfxEnabled: true,
   speechRate: 1.0,
+  voiceEngine: "gemini",
+  geminiVoiceName: "Orus",
   preferredVoiceUri: "",
   autoContinueLesson: true,
   syncEnabled: true,

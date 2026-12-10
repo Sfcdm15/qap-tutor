@@ -107,11 +107,14 @@ export interface PomodoroStats {
 
 export type SyncProvider = "supabase" | "local";
 export type SyncConnectionState = "connecting" | "connected" | "syncing" | "offline" | "error";
+export type VoiceEngineMode = "gemini" | "browser";
 
 export interface AppSettings {
   apiKey: string;
   sfxEnabled: boolean;
   speechRate: number;
+  voiceEngine: VoiceEngineMode;
+  geminiVoiceName: string;
   preferredVoiceUri: string;
   autoContinueLesson: boolean;
   syncEnabled: boolean;

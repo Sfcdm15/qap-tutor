@@ -155,6 +155,9 @@ export function FlashcardsTab() {
 
     speechEngine.speak(textToRead, {
       rate: settings.speechRate,
+      voiceEngine: settings.voiceEngine,
+      geminiVoiceName: settings.geminiVoiceName,
+      apiKey: settings.apiKey,
       voiceUri: settings.preferredVoiceUri,
     });
   };

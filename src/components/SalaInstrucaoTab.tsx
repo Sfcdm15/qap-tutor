@@ -25,6 +25,7 @@ import { AudioWaveform } from "@/components/AudioWaveform";
 import { askInstructorDoubt, generateTacticalLesson } from "@/lib/geminiClient";
 import { radioAudio } from "@/lib/radioAudio";
 import { isSpeechRecognitionSupported, speechEngine } from "@/lib/speechEngine";
+import { GEMINI_VOICE_OPTIONS } from "@/lib/geminiVoices";
 
 const STATUS_BADGE: Record<ReadinessStatus, { label: string; cls: string }> = {
   dominado: {
@@ -70,6 +71,7 @@ export function SalaInstrucaoTab() {
     doubts,
     addDoubt,
     settings,
+    updateSettings,
     unlockAudioNow,
   } = useQap();
 
@@ -170,10 +172,16 @@ export function SalaInstrucaoTab() {
 
       speechEngine.speak(fullText, {
         rate: settings.speechRate,
+        voiceEngine: settings.voiceEngine,
+        geminiVoiceName: settings.geminiVoiceName,
+        apiKey: settings.apiKey,
         voiceUri: settings.preferredVoiceUri,
         startChunk,
         onChunkChange: (idx, total) => {
           setLessonProgress({ current: idx + 1, total });
+        },
+        onFallbackToBrowser: (reason) => {
+          setStatusMessage(reason);
         },
         onEnd: () => {
           radioAudio.playRogerBeep();
@@ -187,7 +195,14 @@ export function SalaInstrucaoTab() {
         },
       });
     },
-    [settings.preferredVoiceUri, settings.speechRate, wakeWordEnabled]
+    [
+      settings.apiKey,
+      settings.geminiVoiceName,
+      settings.preferredVoiceUri,
+      settings.speechRate,
+      settings.voiceEngine,
+      wakeWordEnabled,
+    ]
   );
 
   const submitQuestionToInstructor = useCallback(
@@ -237,7 +252,11 @@ export function SalaInstrucaoTab() {
       setStatusMessage("Respondendo sua dúvida...");
       speechEngine.speak(res.answer, {
         rate: settings.speechRate,
+        voiceEngine: settings.voiceEngine,
+        geminiVoiceName: settings.geminiVoiceName,
+        apiKey: settings.apiKey,
         voiceUri: settings.preferredVoiceUri,
+        onFallbackToBrowser: (reason) => setStatusMessage(reason),
         onEnd: () => {
           radioAudio.playRogerBeep();
           setRadioState("paused");
@@ -253,7 +272,15 @@ export function SalaInstrucaoTab() {
         },
       });
     },
-    [addDoubt, settings.apiKey, settings.preferredVoiceUri, settings.speechRate, speakLessonFromChunk]
+    [
+      addDoubt,
+      settings.apiKey,
+      settings.geminiVoiceName,
+      settings.preferredVoiceUri,
+      settings.speechRate,
+      settings.voiceEngine,
+      speakLessonFromChunk,
+    ]
   );
 
   /**
@@ -533,16 +560,50 @@ export function SalaInstrucaoTab() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* PAINEL DE VOZ SIMPLIFICADO (5 cols desktop, top on mobile) */}
         <section className="order-1 lg:order-2 lg:col-span-5 tactical-card p-4 sm:p-5 space-y-3.5 min-w-0 lg:sticky lg:top-20">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-tactical text-sm font-bold uppercase tracking-widest text-tactical-sand flex items-center gap-1.5">
               <Radio className="w-4 h-4" />
               Aula por Voz
             </h3>
-            {lessonProgress.total > 0 && (
-              <span className="text-[11px] font-mono text-tactical-muted">
-                Parte {lessonProgress.current}/{lessonProgress.total}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Escolher voz do professor"
+                value={
+                  settings.voiceEngine === "browser"
+                    ? "browser"
+                    : `gemini:${settings.geminiVoiceName}`
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "browser") {
+                    updateSettings({ voiceEngine: "browser" });
+                  } else {
+                    updateSettings({
+                      voiceEngine: "gemini",
+                      geminiVoiceName: val.replace("gemini:", ""),
+                    });
+                  }
+                }}
+                className="min-h-[34px] px-2 py-1 rounded bg-[#11140F] border border-tactical-border focus:border-tactical-sand text-[11px] font-mono text-tactical-sand outline-none"
+              >
+                <optgroup label="Vozes Gemini IA (Humanizadas)">
+                  {GEMINI_VOICE_OPTIONS.map((v) => (
+                    <option key={v.id} value={`gemini:${v.id}`}>
+                      Gemini • {v.name} ({v.gender === "Masculina" ? "M" : "F"})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Alternativa Offline">
+                  <option value="browser">Navegador (Offline)</option>
+                </optgroup>
+              </select>
+
+              {lessonProgress.total > 0 && (
+                <span className="text-[11px] font-mono text-tactical-muted">
+                  {lessonProgress.current}/{lessonProgress.total}
+                </span>
+              )}
+            </div>
           </div>
 
           <AudioWaveform state={radioState} wakeLockActive={wakeLockActive} />

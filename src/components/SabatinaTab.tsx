@@ -124,6 +124,9 @@ export function SabatinaTab() {
     setRadioState("speaking");
     speechEngine.speak(generated.question, {
       rate: settings.speechRate,
+      voiceEngine: settings.voiceEngine,
+      geminiVoiceName: settings.geminiVoiceName,
+      apiKey: settings.apiKey,
       voiceUri: settings.preferredVoiceUri,
       onEnd: () => {
         radioAudio.playRogerBeep();
@@ -175,6 +178,9 @@ export function SabatinaTab() {
     setRadioState("speaking");
     speechEngine.speak(feedbackSpeech, {
       rate: settings.speechRate,
+      voiceEngine: settings.voiceEngine,
+      geminiVoiceName: settings.geminiVoiceName,
+      apiKey: settings.apiKey,
       voiceUri: settings.preferredVoiceUri,
       onEnd: () => {
         radioAudio.playRogerBeep();
@@ -303,6 +309,9 @@ export function SabatinaTab() {
                     setRadioState("speaking");
                     speechEngine.speak(activeTurn.question, {
                       rate: settings.speechRate,
+                      voiceEngine: settings.voiceEngine,
+                      geminiVoiceName: settings.geminiVoiceName,
+                      apiKey: settings.apiKey,
                       voiceUri: settings.preferredVoiceUri,
                       onEnd: () => setRadioState("idle"),
                     });

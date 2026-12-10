@@ -20,6 +20,7 @@ import { InstallAppModal, usePwaInstall } from "@/components/InstallAppModal";
 import { SyncModal } from "@/components/SyncModal";
 import { createBackupJson, parseBackupJson, triggerBackupDownload } from "@/lib/storage";
 import { getBrazilianVoices, speechEngine } from "@/lib/speechEngine";
+import { GEMINI_VOICE_OPTIONS } from "@/lib/geminiVoices";
 
 const NAV_ITEMS: Array<{
   id: NavTab;
@@ -95,6 +96,8 @@ export function TacticalShell({ children }: { children: React.ReactNode }) {
   const [installOpen, setInstallOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string>("");
+  const [testingVoice, setTestingVoice] = useState<string | null>(null);
+  const [voiceTestMsg, setVoiceTestMsg] = useState<string>("");
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const { canNativeInstall, isInstalled, platform, triggerNativeInstall } = usePwaInstall();
@@ -518,49 +521,164 @@ export function TacticalShell({ children }: { children: React.ReactNode }) {
                 />
               </div>
 
-              {voices.length > 0 && (
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-tactical font-bold uppercase tracking-wider text-tactical-sand">
-                    Voz do Instrutor (PT-BR — Priorizando Vozes Naturais)
-                  </label>
-                  <div className="flex gap-2">
-                    <select
-                      value={settings.preferredVoiceUri}
-                      onChange={(e) => updateSettings({ preferredVoiceUri: e.target.value })}
-                      className="flex-1 min-w-0 px-3 py-2.5 rounded bg-[#11140F] border border-tactical-border focus:border-tactical-sand outline-none text-sm text-tactical-text"
-                    >
-                      <option value="">
-                        Automática (Mais natural: {voices[0]?.name || "PT-BR"})
-                      </option>
-                      {voices.map((v) => (
-                        <option key={v.voiceURI} value={v.voiceURI}>
-                          {v.name} ({v.lang})
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        unlockAudioNow();
-                        speechEngine.speak(
-                          "Olá! Tudo pronto para nossa aula. Quando quiser tirar uma dúvida, basta dizer o meu nome e fazer sua pergunta.",
-                          {
-                            rate: settings.speechRate,
-                            voiceUri: settings.preferredVoiceUri,
-                          }
-                        );
-                      }}
-                      className="px-3 rounded border border-tactical-sand/60 bg-tactical-sand/15 text-tactical-sand text-xs font-tactical font-bold uppercase shrink-0"
-                    >
-                      Testar
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-tactical-muted">
-                    Dica: no Microsoft Edge (Windows) ou Chrome, vozes com &ldquo;Natural&rdquo; ou
-                    &ldquo;Google&rdquo; têm o som mais fluido e humanizado.
-                  </p>
+              {/* Voice Engine Mode: Gemini Neural vs Browser */}
+              <div className="space-y-2.5 pt-1 border-t border-tactical-border/70">
+                <label className="block text-xs font-tactical font-bold uppercase tracking-wider text-tactical-sand">
+                  Motor de Voz do Instrutor
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ voiceEngine: "gemini" })}
+                    className={`min-h-[46px] px-3 py-2 rounded border text-left transition-colors ${
+                      settings.voiceEngine === "gemini"
+                        ? "border-tactical-sand bg-tactical-sand/20 text-tactical-sandLight"
+                        : "border-tactical-border bg-[#11140F] text-tactical-muted"
+                    }`}
+                  >
+                    <span className="block font-tactical text-xs font-bold uppercase">
+                      Vozes Gemini IA
+                    </span>
+                    <span className="block text-[10px] opacity-85">
+                      Ultra-humanas (8 vozes)
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ voiceEngine: "browser" })}
+                    className={`min-h-[46px] px-3 py-2 rounded border text-left transition-colors ${
+                      settings.voiceEngine === "browser"
+                        ? "border-tactical-sand bg-tactical-sand/20 text-tactical-sandLight"
+                        : "border-tactical-border bg-[#11140F] text-tactical-muted"
+                    }`}
+                  >
+                    <span className="block font-tactical text-xs font-bold uppercase">
+                      Voz do Navegador
+                    </span>
+                    <span className="block text-[10px] opacity-85">
+                      Instantânea / Offline
+                    </span>
+                  </button>
                 </div>
-              )}
+
+                {settings.voiceEngine === "gemini" ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-tactical uppercase text-tactical-muted">
+                        Escolha uma das 8 vozes do Gemini:
+                      </span>
+                      <button
+                        type="button"
+                        disabled={Boolean(testingVoice)}
+                        onClick={() => {
+                          unlockAudioNow();
+                          setTestingVoice(settings.geminiVoiceName);
+                          setVoiceTestMsg(`Carregando voz ${settings.geminiVoiceName}...`);
+                          speechEngine.speak(
+                            "Olá! Tudo pronto para nossa aula. Quando quiser tirar uma dúvida, basta dizer o meu nome e fazer sua pergunta.",
+                            {
+                              rate: settings.speechRate,
+                              voiceEngine: "gemini",
+                              geminiVoiceName: settings.geminiVoiceName,
+                              apiKey: settings.apiKey,
+                              voiceUri: settings.preferredVoiceUri,
+                              onFallbackToBrowser: (msg) => setVoiceTestMsg(msg),
+                              onEnd: () => {
+                                setTestingVoice(null);
+                                setVoiceTestMsg("");
+                              },
+                              onError: (err) => {
+                                setTestingVoice(null);
+                                setVoiceTestMsg(err);
+                              },
+                            }
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded border border-tactical-sand bg-tactical-sand/20 text-tactical-sand text-[11px] font-tactical font-bold uppercase"
+                      >
+                        {testingVoice ? "Carregando..." : "Testar Voz"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {GEMINI_VOICE_OPTIONS.map((v) => {
+                        const active = settings.geminiVoiceName === v.id;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => updateSettings({ geminiVoiceName: v.id })}
+                            className={`p-2 rounded border text-left transition-colors ${
+                              active
+                                ? "border-tactical-sand bg-tactical-sand/20 text-tactical-sandLight"
+                                : "border-tactical-border/70 bg-[#11140F] text-tactical-text hover:border-tactical-sand/50"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-tactical text-xs font-bold uppercase">
+                                {v.name}
+                              </span>
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-tactical-olive text-tactical-muted">
+                                {v.gender === "Masculina" ? "M" : "F"}
+                              </span>
+                            </div>
+                            <span className="block text-[10px] text-tactical-muted mt-0.5 leading-tight">
+                              {v.style}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {voiceTestMsg && (
+                      <p className="text-[11px] text-tactical-sandLight bg-[#11140F] border border-tactical-border rounded px-2.5 py-1.5">
+                        {voiceTestMsg}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  voices.length > 0 && (
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-tactical font-bold uppercase tracking-wider text-tactical-sand">
+                        Voz do Navegador (PT-BR)
+                      </label>
+                      <div className="flex gap-2">
+                        <select
+                          value={settings.preferredVoiceUri}
+                          onChange={(e) => updateSettings({ preferredVoiceUri: e.target.value })}
+                          className="flex-1 min-w-0 px-3 py-2.5 rounded bg-[#11140F] border border-tactical-border focus:border-tactical-sand outline-none text-sm text-tactical-text"
+                        >
+                          <option value="">
+                            Automática (Mais natural: {voices[0]?.name || "PT-BR"})
+                          </option>
+                          {voices.map((v) => (
+                            <option key={v.voiceURI} value={v.voiceURI}>
+                              {v.name} ({v.lang})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            unlockAudioNow();
+                            speechEngine.speak(
+                              "Olá! Tudo pronto para nossa aula. Quando quiser tirar uma dúvida, basta dizer o meu nome e fazer sua pergunta.",
+                              {
+                                rate: settings.speechRate,
+                                voiceEngine: "browser",
+                                voiceUri: settings.preferredVoiceUri,
+                              }
+                            );
+                          }}
+                          className="px-3 rounded border border-tactical-sand/60 bg-tactical-sand/15 text-tactical-sand text-xs font-tactical font-bold uppercase shrink-0"
+                        >
+                          Testar
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
 
               <div className="pt-3 border-t border-tactical-border flex flex-wrap items-center justify-between gap-2">
                 <button

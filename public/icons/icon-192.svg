@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <rect width="192" height="192" rx="34" fill="#11140F"/>
+  <path d="M26 14 L166 14 L178 26 L178 166 L166 178 L26 178 L14 166 L14 26 Z" fill="#2E3B27" stroke="#4A5D41" stroke-width="3"/>
+  <circle cx="96" cy="96" r="56" fill="none" stroke="#C8A962" stroke-width="2.5" stroke-dasharray="8 6" opacity="0.55"/>
+  <circle cx="96" cy="96" r="36" fill="#222C1D" stroke="#C8A962" stroke-width="4"/>
+  <path d="M96 42 L96 56 M96 136 L96 150 M42 96 L56 96 M136 96 L150 96" stroke="#C8A962" stroke-width="4" stroke-linecap="round"/>
+  <rect x="88" y="72" width="16" height="30" rx="8" fill="#C8A962"/>
+  <path d="M77 95 C77 107 85 115 96 115 C107 115 115 107 115 95" fill="none" stroke="#E8ECE6" stroke-width="4.5" stroke-linecap="round"/>
+  <line x1="96" y1="115" x2="96" y2="125" stroke="#E8ECE6" stroke-width="4.5" stroke-linecap="round"/>
+  <text x="96" y="167" text-anchor="middle" fill="#C8A962" font-family="sans-serif" font-weight="800" font-size="18" letter-spacing="4">QAP</text>
+</svg>

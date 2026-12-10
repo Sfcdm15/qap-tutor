@@ -1,0 +1,60 @@
+{
+  "id": "/",
+  "name": "QAP Tutor - Instrução Tática por Voz",
+  "short_name": "QAP Tutor",
+  "description": "Aplicativo tático de estudos por voz com interrupção inteligente 'Professor', OCR de DOCX, Flashcards 3D e Sabatina Oral.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#2E3B27",
+  "theme_color": "#11140F",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "prefer_related_applications": false,
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Sala de Instrução",
+      "short_name": "Aula Voz",
+      "description": "Abrir aula falada com interrupção 'Professor'",
+      "url": "/?tab=instrucao",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Flashcards Táticos",
+      "short_name": "Flashcards",
+      "description": "Revisar cartões 3D táticos",
+      "url": "/?tab=flashcards",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Sabatina Oral",
+      "short_name": "Sabatina",
+      "description": "Treinar Active Recall por voz",
+      "url": "/?tab=sabatina",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="88" fill="#11140F"/>
+  <path d="M68 38 L444 38 L474 68 L474 444 L444 474 L68 474 L38 444 L38 68 Z" fill="#2E3B27" stroke="#4A5D41" stroke-width="8"/>
+  <circle cx="256" cy="240" r="145" fill="none" stroke="#C8A962" stroke-width="6" stroke-dasharray="18 14" opacity="0.55"/>
+  <circle cx="256" cy="240" r="96" fill="#222C1D" stroke="#C8A962" stroke-width="10"/>
+  <path d="M256 100 L256 138 M256 342 L256 380 M116 240 L154 240 M358 240 L396 240" stroke="#C8A962" stroke-width="10" stroke-linecap="round"/>
+  <rect x="234" y="176" width="44" height="82" rx="22" fill="#C8A962"/>
+  <path d="M204 238 C204 270 226 294 256 294 C286 294 308 270 308 238" fill="none" stroke="#E8ECE6" stroke-width="12" stroke-linecap="round"/>
+  <line x1="256" y1="294" x2="256" y2="322" stroke="#E8ECE6" stroke-width="12" stroke-linecap="round"/>
+  <text x="256" y="440" text-anchor="middle" fill="#C8A962" font-family="sans-serif" font-weight="800" font-size="48" letter-spacing="12">QAP TUTOR</text>
+</svg>
